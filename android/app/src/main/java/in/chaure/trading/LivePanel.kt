@@ -28,7 +28,7 @@ internal fun bucket(ts:Long,tf:String):ZonedDateTime? {
  val mins=if(tf=="1D")375L else if(tf=="1h")60L else tf.dropLast(1).toLong()
  return start.plusMinutes(Duration.between(start,t).toMinutes()/mins*mins)
 }
-internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;val n=c.getSystemService(NotificationManager::class.java);n.createNotificationChannel(NotificationChannel("crossovers","Trading crossover alerts",NotificationManager.IMPORTANCE_HIGH));n.notify((System.currentTimeMillis()%Int.MAX_VALUE).toInt(),Notification.Builder(c,"crossovers").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("CHAURE • Crossover").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build())}
+internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;val n=c.getSystemService(NotificationManager::class.java);n.createNotificationChannel(NotificationChannel("crossovers","Trading crossover alerts",NotificationManager.IMPORTANCE_HIGH));n.notify((System.currentTimeMillis()%Int.MAX_VALUE).toInt(),Notification.Builder(c,"crossovers").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(if(text.contains("BUY"))"BUY • CHAURE" else if(text.contains("SELL"))"SELL • CHAURE" else "CHAURE • Crossover").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build())}
 @Composable fun LivePanel(token:String,key:String,tf:String,fast:Int,slow:Int,type:Average,history:List<Candle>,visible:Boolean=true,autoPaper:Boolean=false,startRequest:Int=0,onStopped:()->Unit={}){
  val c=LocalContext.current
  var running by remember(token,key,tf,fast,slow,type,history){mutableStateOf(false)}
@@ -71,15 +71,15 @@ internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c
   }
  }
  if(!visible)return
- Text("Live market monitor",style=MaterialTheme.typography.titleLarge)
+ Text("Crossover alerts",style=MaterialTheme.typography.titleLarge)
  if(autoPaper)Text("AUTO PAPER ACTIVE • simulated only",color=MaterialTheme.colorScheme.primary)
  if(fillStatus.isNotBlank())Text(fillStatus)
- Text("Live alerts • one instrument • current timeframe")
+ Text("${type.name} $fast / $slow • $tf")
  Text(if(running&&tick!=null&&now-tick!!.time>30000)"STALE / no recent trade" else status)
  tick?.let{Text("Last traded price ₹${it.price}");Text("Exchange time: ${Instant.ofEpochMilli(it.time).atZone(zone)}")}
- Row{Button(enabled=running|| (token.isNotBlank()&&key.isNotBlank()&&history.size>=slow&&type!=Average.VWMA),onClick={if(running){running=false;onStopped()}else running=true}){Text(if(running)"Stop live" else "Start live")};TextButton(onClick={if(Build.VERSION.SDK_INT>=33)permission.launch(Manifest.permission.POST_NOTIFICATIONS)}){Text("Enable alerts")}}
+ Row{Button(enabled=running|| (token.isNotBlank()&&key.isNotBlank()&&history.size>=slow&&type!=Average.VWMA),onClick={if(running){running=false;onStopped()}else {running=true;if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)}}){Text(if(running)"Stop alerts" else "Start alerts")};TextButton(onClick={if(Build.VERSION.SDK_INT>=33)permission.launch(Manifest.permission.POST_NOTIFICATIONS)}){Text("Enable alerts")}}
  Row{Checkbox(checked=alerts,onCheckedChange={alerts=it});Text("Crossover notifications")}
- Text("Tap Start live after the chart loads. Keep the app open for alerts. Live volume and VWMA are unavailable.")
+ Text("Alerts trigger on new observed crossovers. Keep the app running. Live VWMA is unavailable.")
  val shown=if(running&&bars.isNotEmpty())bars else history
  if(shown.isNotEmpty()){ChartView(shown,fast,slow,type);val a=Engine.average(shown,fast,type);val b=Engine.average(shown,slow,type);Text("Fast: ${a?.let{String.format("%.2f",it)}} • Slow: ${b?.let{String.format("%.2f",it)}}")}
  events.firstOrNull()?.let{latest->ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text("LATEST SIGNAL",style=MaterialTheme.typography.labelSmall);Text(latest,style=MaterialTheme.typography.titleMedium)}}}

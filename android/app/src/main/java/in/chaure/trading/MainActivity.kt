@@ -41,16 +41,16 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  }
  fun search(){if(busy||query.isBlank())return;if(token.isBlank()){page="Settings";return};scope.launch{busy=true;status="Searching…";try{results=withContext(Dispatchers.IO){Upstox.search(query.trim(),token)};checked=true;status=if(results.isEmpty())"No matching instruments" else ""}catch(e:Exception){status=e.message?:"Search failed"}finally{busy=false}}}
  LaunchedEffect(fast,slow,type){auto=false}
- val tabs=listOf("Home","Chart","Signals","Paper","More")
+ val tabs=listOf("Home","Chart","Backtest","Signals","Paper")
  Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().systemBarsPadding()){
- Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("CHAURE",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary);Text("Trading Intelligence",style=MaterialTheme.typography.labelMedium)};TextButton(onClick={page="Settings"}){Text(if(checked)"API ready" else if(token.isBlank())"Connect" else "Token saved")}}
+ Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("CHAURE",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary);Text("TRADING INTELLIGENCE",style=MaterialTheme.typography.labelSmall)};TextButton(onClick={page="Settings"}){Text(if(checked)"API ready" else if(token.isBlank())"Connect" else "Token saved")}}
  Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
  when(page){
  "Home"->{Text("Market overview",style=MaterialTheme.typography.headlineMedium);if(token.isBlank()){ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text("Connect your Upstox account",style=MaterialTheme.typography.titleLarge);Text("One-time setup to access your market data.");Button(onClick={page="Settings"}){Text("Connect Upstox")}}}}
  OutlinedTextField(query,{query=it},label={Text("Search stocks, Nifty or Bank Nifty")},singleLine=true,modifier=Modifier.fillMaxWidth());Button(enabled=!busy&&query.isNotBlank(),onClick={search()},modifier=Modifier.fillMaxWidth()){Text("Search instruments")}
  if(status.isNotBlank())Text(status)
  results.forEach{(label,id)->ElevatedCard(onClick={select(label,id)},enabled=!busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(label,style=MaterialTheme.typography.titleMedium);Text("Open chart  ›",color=MaterialTheme.colorScheme.primary)}}}
- Text("Research tools",style=MaterialTheme.typography.titleLarge);listOf("Scanner" to "Watch market quotes","Strategy" to "Configure crossover rules","Backtest" to "Test on historical data").forEach{(p,desc)->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(p,style=MaterialTheme.typography.titleMedium);Text(desc)}}}
+ Text("Your workflow",style=MaterialTheme.typography.titleLarge);Text("1. Choose a stock   2. Set crossover   3. Enable alerts");ElevatedCard(onClick={page="Strategy"},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(20.dp)){Text("Crossover settings",style=MaterialTheme.typography.titleLarge);Text("${type.name} $fast / $slow · $tf")}}
  }
  "Chart"->{Text(if(name.isBlank())"Market chart" else name,style=MaterialTheme.typography.headlineMedium);if(key.isBlank()){Text("Choose an instrument from Home.");Button(onClick={page="Home"}){Text("Find instrument")}}else{Row{listOf("1m","3m","5m","15m").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})}};Row{listOf("30m","1h","1D").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})};TextButton(onClick={refresh++},enabled=!busy){Text("Reload")}}
  if(busy)LinearProgressIndicator(Modifier.fillMaxWidth());Text(status);if(candles.isNotEmpty()&&!valid){ChartView(candles)}
@@ -63,13 +63,13 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  "Paper"->{Text("Paper portfolio",style=MaterialTheme.typography.headlineMedium);Text("Selected instrument: "+name.ifBlank{"None — choose on Home"});AutoPortfolio(auto,{auto=false});PaperPanel(key,candles.lastOrNull()?.close)}
  "Scanner"->ScannerPage(token)
  "Indicators"->IndicatorPage(candles)
- "Backtest"->{Text("Strategy backtest",style=MaterialTheme.typography.headlineMedium);if(valid&&candles.isNotEmpty()){AdvancedBacktestPage(candles,f!!,s!!,type);AutoSetup(key,tf,f!!,s!!,type,candles, onActivate={auto=true;launchMonitor++;page="Chart"})}else Text("Choose an instrument and load its chart first.")}
+ "Backtest"->{Text("Strategy backtest",style=MaterialTheme.typography.headlineMedium);if(valid&&key.isNotBlank()&&token.isNotBlank()){AnnualReport(token,key,name,tf,f!!,s!!,type,onActivate={auto=true;launchMonitor++;page="Chart"},canActivate=candles.size>=(s?:Int.MAX_VALUE))}else {Text("Select an instrument and connect Upstox first.");Button(onClick={page="Home"}){Text("Choose instrument")}}}
  "More"->{Text("Research & settings",style=MaterialTheme.typography.headlineMedium);listOf("Scanner","Strategy","Indicators","Backtest","Settings").forEach{p->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Text(p,Modifier.padding(20.dp),style=MaterialTheme.typography.titleMedium)}}}
  }
  if(valid) LivePanel(token,key,tf,f!!,s!!,type,candles,visible=page=="Chart"&&key.isNotBlank(),autoPaper=auto,startRequest=launchMonitor,onStopped={auto=false})
  Spacer(Modifier.height(12.dp))
  }
- NavigationBar{tabs.forEach{p->NavigationBarItem(selected=page==p||(p=="More"&&page !in tabs),onClick={page=p},icon={Text(when(p){"Home"->"⌂";"Chart"->"▥";"Signals"->"↗";"Paper"->"₹";else->"•••"},style=MaterialTheme.typography.titleLarge)},label={Text(p)})}}
+ NavigationBar{tabs.forEach{p->NavigationBarItem(selected=page==p||(p=="Home"&&page !in tabs),onClick={page=p},icon={Text(when(p){"Home"->"⌂";"Chart"->"▥";"Backtest"->"▤";"Signals"->"↗";"Paper"->"₹";else->"•••"},style=MaterialTheme.typography.titleLarge)},label={Text(p)})}}
  }}
 }
 @Composable fun ChartView(all:List<Candle>,fast:Int=9,slow:Int=21,type:Average=Average.EMA){
