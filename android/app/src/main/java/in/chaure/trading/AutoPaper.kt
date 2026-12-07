@@ -14,15 +14,15 @@ import kotlin.math.*
 object AutoLedger {
  private fun prefs(c:Context)=c.getSharedPreferences("auto_paper",0)
  fun read(c:Context):JSONObject=JSONObject(prefs(c).getString("account","{}")?:"{}")
- @Synchronized fun setup(c:Context,key:String,tf:String,f:Int,s:Int,t:Average,capital:Double,qty:Int,fee:Double,slip:Double){
+ @Synchronized fun setup(c:Context,key:String,tf:String,f:Int,s:Int,t:Average,capital:Double,qty:Int,fee:Double,slip:Double,slowType:Average=t){
  require(key.startsWith("NSE_EQ|")&&capital.isFinite()&&capital>0&&qty>0&&fee in 0.0..0.1&&slip in 0.0..0.1)
  val old=read(c);require(old.optInt("held")==0){"Existing auto position must be closed or reset explicitly"}
- val b=JSONObject().put("key",key).put("tf",tf).put("fast",f).put("slow",s).put("type",t.name).put("initial",capital).put("cash",capital).put("quantity",qty).put("fee",fee).put("slippage",slip).put("held",0).put("basis",0.0).put("realized",0.0).put("trades",JSONArray())
+ val b=JSONObject().put("key",key).put("tf",tf).put("fast",f).put("slow",s).put("type",t.name).put("slowType",slowType.name).put("initial",capital).put("cash",capital).put("quantity",qty).put("fee",fee).put("slippage",slip).put("held",0).put("basis",0.0).put("realized",0.0).put("trades",JSONArray())
  check(prefs(c).edit().putString("account",b.toString()).commit())
  }
- @Synchronized fun execute(c:Context,key:String,tf:String,f:Int,s:Int,t:Average,buy:Boolean,q:Tick):String{
+ @Synchronized fun execute(c:Context,key:String,tf:String,f:Int,s:Int,t:Average,buy:Boolean,q:Tick,slowType:Average=t):String{
  val b=read(c)
- if(b.optString("key")!=key||b.optString("tf")!=tf||b.optInt("fast")!=f||b.optInt("slow")!=s||b.optString("type")!=t.name)return "Skipped: strategy mismatch"
+ if(b.optString("key")!=key||b.optString("tf")!=tf||b.optInt("fast")!=f||b.optInt("slow")!=s||b.optString("type")!=t.name||b.optString("slowType",b.optString("type"))!=slowType.name)return "Skipped: strategy mismatch"
  if(!q.price.isFinite()||q.price<=0||System.currentTimeMillis()-q.time !in -5000L..30000L)return "Skipped: stale or invalid quote"
  val id="${q.time}:${q.price}:$buy";if(b.optString("last")==id)return "Skipped duplicate signal"
  val held=b.optInt("held");val qty=if(buy)b.getInt("quantity")else held

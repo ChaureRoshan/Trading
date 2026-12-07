@@ -28,7 +28,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  val context=LocalContext.current;val scope=rememberCoroutineScope()
  var page by remember{mutableStateOf("Home")}; var auto by remember{mutableStateOf(false)};var launchMonitor by remember{mutableIntStateOf(0)};var token by remember{mutableStateOf(runCatching{TokenVault.load(context)}.getOrDefault(""))};var draft by remember{mutableStateOf(token)}
  var query by remember{mutableStateOf("")};var key by remember{mutableStateOf("")};var name by remember{mutableStateOf("")};var results by remember{mutableStateOf<List<Pair<String,String>>>(emptyList())}
- var candles by remember{mutableStateOf<List<Candle>>(emptyList())};var tf by remember{mutableStateOf("5m")};var fast by remember{mutableStateOf("9")};var slow by remember{mutableStateOf("21")};var type by remember{mutableStateOf(Average.EMA)}
+ var candles by remember{mutableStateOf<List<Candle>>(emptyList())};var tf by remember{mutableStateOf("5m")};var fast by remember{mutableStateOf("9")};var slow by remember{mutableStateOf("21")};var type by remember{mutableStateOf(Average.EMA)};var slowType by remember{mutableStateOf(Average.EMA)}
  var status by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var checked by remember{mutableStateOf(false)};var refresh by remember{mutableIntStateOf(0)}
  val f=fast.toIntOrNull();val s=slow.toIntOrNull();val valid=f!=null&&s!=null&&f in 1 until s&&s<=500
  fun select(label:String,id:String){if(busy)return;auto=false;name=label;key=id;candles=emptyList();status="";page="Chart";refresh++}
@@ -40,7 +40,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
   catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){status=e.message?:"Unable to load market data"}finally{busy=false}
  }
  fun search(){if(busy||query.isBlank())return;if(token.isBlank()){page="Settings";return};scope.launch{busy=true;status="Searching…";try{results=withContext(Dispatchers.IO){Upstox.search(query.trim(),token)};checked=true;status=if(results.isEmpty())"No matching instruments" else ""}catch(e:Exception){status=e.message?:"Search failed"}finally{busy=false}}}
- LaunchedEffect(fast,slow,type){auto=false}
+ LaunchedEffect(fast,slow,type,slowType){auto=false}
  val tabs=listOf("Home","Chart","Backtest","Signals","Paper")
  Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().systemBarsPadding()){
  Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("CHAURE",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary);Text("TRADING INTELLIGENCE",style=MaterialTheme.typography.labelSmall)};TextButton(onClick={page="Settings"}){Text(if(checked)"API ready" else if(token.isBlank())"Connect" else "Token saved")}}
@@ -50,39 +50,39 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  OutlinedTextField(query,{query=it},label={Text("Search stocks, Nifty or Bank Nifty")},singleLine=true,modifier=Modifier.fillMaxWidth());Button(enabled=!busy&&query.isNotBlank(),onClick={search()},modifier=Modifier.fillMaxWidth()){Text("Search instruments")}
  if(status.isNotBlank())Text(status)
  results.forEach{(label,id)->ElevatedCard(onClick={select(label,id)},enabled=!busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(label,style=MaterialTheme.typography.titleMedium);Text("Open chart  ›",color=MaterialTheme.colorScheme.primary)}}}
- Text("Your workflow",style=MaterialTheme.typography.titleLarge);Text("1. Choose a stock   2. Set crossover   3. Enable alerts");ElevatedCard(onClick={page="Strategy"},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(20.dp)){Text("Crossover settings",style=MaterialTheme.typography.titleLarge);Text("${type.name} $fast / $slow · $tf")}}
+ Text("Your workflow",style=MaterialTheme.typography.titleLarge);Text("1. Choose a stock   2. Set crossover   3. Enable alerts");ElevatedCard(onClick={page="Strategy"},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(20.dp)){Text("Crossover settings",style=MaterialTheme.typography.titleLarge);Text("${type.name} $fast × ${slowType.name} $slow · $tf")}}
  }
  "Chart"->{Text(if(name.isBlank())"Market chart" else name,style=MaterialTheme.typography.headlineMedium);if(key.isBlank()){Text("Choose an instrument from Home.");Button(onClick={page="Home"}){Text("Find instrument")}}else{Row{listOf("1m","3m","5m","15m").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})}};Row{listOf("30m","1h","1D").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})};TextButton(onClick={refresh++},enabled=!busy){Text("Reload")}}
  if(busy)LinearProgressIndicator(Modifier.fillMaxWidth());Text(status);if(candles.isNotEmpty()&&!valid){ChartView(candles)}
- Row{TextButton(onClick={page="Strategy"}){Text("${type.name} $fast/$slow ›")};TextButton(onClick={page="Backtest"},enabled=valid&&candles.isNotEmpty()){Text("Backtest ›")}};if(!valid)Text("Choose valid moving-average periods in Strategy.")}}
+ Row{TextButton(onClick={page="Strategy"}){Text("${type.name} $fast × ${slowType.name} $slow ›")};TextButton(onClick={page="Backtest"},enabled=valid&&candles.isNotEmpty()){Text("Backtest ›")}};if(!valid)Text("Choose valid moving-average periods in Strategy.")}}
  "Settings"->{Text("Broker connection",style=MaterialTheme.typography.headlineMedium);Text("Paste your Upstox access or analytics token. Never share it with anyone.");OutlinedTextField(draft,{draft=it},label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),singleLine=true)
  Button(enabled=draft.isNotBlank()&&!busy,onClick={scope.launch{busy=true;try{val t=draft.trim();withContext(Dispatchers.IO){Upstox.search("RELIANCE",t);TokenVault.save(context,t)};token=t;checked=true;status="Upstox connection verified";page="Home"}catch(e:Exception){status=e.message?:"Connection failed"}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(if(busy)"Checking…" else "Connect and save")}
  Text(status);TextButton(onClick={TokenVault.clear(context);token="";draft="";checked=false;candles=emptyList();status="Disconnected"}){Text("Disconnect")};Text("Encrypted local storage • paper trading only")}
- "Strategy"->{Text("Crossover strategy",style=MaterialTheme.typography.headlineMedium);Text("Select moving average and periods.");Row{Average.entries.forEach{v->TextButton(onClick={type=v}){Text(v.name,color=if(type==v)MaterialTheme.colorScheme.primary else Color.LightGray)}}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(fast,{fast=it},label={Text("Fast period")},modifier=Modifier.weight(1f));OutlinedTextField(slow,{slow=it},label={Text("Slow period")},modifier=Modifier.weight(1f))};SavedRules(key,tf,fast,slow,type){r->fast=r.fast.toString();slow=r.slow.toString();type=r.average;tf=r.timeframe;key=r.instrument;name=r.instrument;page="Chart"};Button(enabled=valid,onClick={page="Chart"}){Text("Apply to chart")}}
+ "Strategy"->{Text("Crossover strategy",style=MaterialTheme.typography.headlineMedium);Text("Fast moving average");Row{Average.entries.forEach{v->FilterChip(selected=type==v,onClick={type=v},label={Text(v.name)})}};Text("Slow moving average");Row{Average.entries.forEach{v->FilterChip(selected=slowType==v,onClick={slowType=v},label={Text(v.name)})}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(fast,{fast=it},label={Text("Fast period")},modifier=Modifier.weight(1f));OutlinedTextField(slow,{slow=it},label={Text("Slow period")},modifier=Modifier.weight(1f))};MixedPresets(key,tf,fast,slow,type,slowType){r->fast=r.fast.toString();slow=r.slow.toString();type=r.a;slowType=r.b;tf=r.tf;key=r.key;name=r.key;page="Chart"};Button(enabled=valid,onClick={page="Chart"}){Text("Apply to chart")}}
  "Signals"->SignalPage()
  "Paper"->{Text("Paper portfolio",style=MaterialTheme.typography.headlineMedium);Text("Selected instrument: "+name.ifBlank{"None — choose on Home"});AutoPortfolio(auto,{auto=false});PaperPanel(key,candles.lastOrNull()?.close)}
  "Scanner"->ScannerPage(token)
  "Indicators"->IndicatorPage(candles)
- "Backtest"->{Text("Strategy backtest",style=MaterialTheme.typography.headlineMedium);if(valid&&key.isNotBlank()&&token.isNotBlank()){AnnualReport(token,key,name,tf,f!!,s!!,type,onActivate={auto=true;launchMonitor++;page="Chart"},canActivate=candles.size>=(s?:Int.MAX_VALUE))}else {Text("Select an instrument and connect Upstox first.");Button(onClick={page="Home"}){Text("Choose instrument")}}}
+ "Backtest"->{Text("Strategy backtest",style=MaterialTheme.typography.headlineMedium);if(valid&&key.isNotBlank()&&token.isNotBlank()){AnnualReport(token,key,name,tf,f!!,s!!,type,onActivate={auto=true;launchMonitor++;page="Chart"},canActivate=candles.size>=(s?:Int.MAX_VALUE),slowType=slowType,onChoose={choice->fast=choice.fast.toString();slow=choice.slow.toString();type=choice.a;slowType=choice.b})}else {Text("Select an instrument and connect Upstox first.");Button(onClick={page="Home"}){Text("Choose instrument")}}}
  "More"->{Text("Research & settings",style=MaterialTheme.typography.headlineMedium);listOf("Scanner","Strategy","Indicators","Backtest","Settings").forEach{p->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Text(p,Modifier.padding(20.dp),style=MaterialTheme.typography.titleMedium)}}}
  }
- if(valid) LivePanel(token,key,tf,f!!,s!!,type,candles,visible=page=="Chart"&&key.isNotBlank(),autoPaper=auto,startRequest=launchMonitor,onStopped={auto=false})
+ if(valid) LivePanel(token,key,tf,f!!,s!!,type,candles,visible=page=="Chart"&&key.isNotBlank(),autoPaper=auto,startRequest=launchMonitor,onStopped={auto=false},slowType=slowType)
  Spacer(Modifier.height(12.dp))
  }
  NavigationBar{tabs.forEach{p->NavigationBarItem(selected=page==p||(p=="Home"&&page !in tabs),onClick={page=p},icon={Text(when(p){"Home"->"⌂";"Chart"->"▥";"Backtest"->"▤";"Signals"->"↗";"Paper"->"₹";else->"•••"},style=MaterialTheme.typography.titleLarge)},label={Text(p)})}}
  }}
 }
-@Composable fun ChartView(all:List<Candle>,fast:Int=9,slow:Int=21,type:Average=Average.EMA){
+@Composable fun ChartView(all:List<Candle>,fast:Int=9,slow:Int=21,type:Average=Average.EMA,slowType:Average=type){
  if(all.isEmpty())return
  var count by remember{mutableIntStateOf(50)};var offset by remember{mutableIntStateOf(0)};var picked by remember{mutableIntStateOf(-1)}
  val end=(all.size-offset).coerceIn(1,all.size);val begin=(end-count).coerceAtLeast(0);val c=all.subList(begin,end)
- val lines=remember(all,begin,end,fast,slow,type){listOf(fast,slow).map{n->(begin until end).map{i->Engine.average(all.subList(0,i+1),n,type)}}}
+ val lines=remember(all,begin,end,fast,slow,type,slowType){listOf(fast to type,slow to slowType).map{(n,t)->(begin until end).map{i->Engine.average(all.subList(0,i+1),n,t)}}}
  val selected=c.getOrNull(picked)?:c.last()
  Text("₹%.2f".format(selected.close),style=MaterialTheme.typography.headlineLarge)
  Text(selected.time.replace("T"," ").take(16)+" IST",style=MaterialTheme.typography.labelMedium)
  Text("O %.2f  H %.2f  L %.2f  C %.2f".format(selected.open,selected.high,selected.low,selected.close),style=MaterialTheme.typography.labelSmall)
  Row{TextButton(onClick={count=(count-10).coerceAtLeast(10);picked=-1}){Text("Zoom +")};TextButton(onClick={count=(count+10).coerceAtMost(200);picked=-1}){Text("Zoom −")};TextButton(onClick={offset=0;picked=-1}){Text("Latest")}}
- Text("${type.name} $fast • cyan   /   $slow • amber",style=MaterialTheme.typography.labelMedium)
+ Text("${type.name} $fast • cyan   /   ${slowType.name} $slow • amber",style=MaterialTheme.typography.labelMedium)
  Canvas(Modifier.fillMaxWidth().height(330.dp).pointerInput(all.size,count){var remainder=0f;detectHorizontalDragGestures{change,amount->change.consume();remainder+=amount;val delta=(remainder/8).toInt();remainder-=delta*8;offset=(offset+delta).coerceIn(0,all.lastIndex);picked=-1}}.pointerInput(begin,end){detectTapGestures{p->val width=(size.width-76.dp.toPx()).coerceAtLeast(1f);picked=(p.x/width*c.size).toInt().coerceIn(0,c.lastIndex)}}){
  val axis=76.dp.toPx();val plot=(size.width-axis).coerceAtLeast(1f);val top=12.dp.toPx();val bottom=size.height-28.dp.toPx()
  val values=lines.flatten().filterNotNull();val min=minOf(c.minOf{it.low},values.minOrNull()?:Double.MAX_VALUE);val max=maxOf(c.maxOf{it.high},values.maxOrNull()?:-Double.MAX_VALUE);val pad=((max-min)*0.08).coerceAtLeast(max*0.0001);val lo=min-pad;val hi=max+pad;val range=hi-lo;val y:(Double)->Float={p->bottom-(bottom-top)*((p-lo)/range).toFloat()};val step=plot/c.size

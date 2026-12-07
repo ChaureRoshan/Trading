@@ -13,10 +13,10 @@ object Engine {
    Average.VWMA -> w.sumOf{it.volume}.let{if(it>0) w.sumOf{b -> b.close*b.volume}/it else null}
   }
  }
- fun cross(c: List<Candle>, fast: Int, slow: Int, type: Average): String {
+ fun cross(c: List<Candle>, fast: Int, slow: Int, type: Average, slowType: Average=type): String {
   require(fast in 1 until slow)
-  val p=c.dropLast(1); val a=average(p,fast,type)?:return "Insufficient data"; val b=average(p,slow,type)?:return "Insufficient data"
-  val x=average(c,fast,type)?:return "Insufficient data"; val y=average(c,slow,type)?:return "Insufficient data"
+  val p=c.dropLast(1); val a=average(p,fast,type)?:return "Insufficient data"; val b=average(p,slow,slowType)?:return "Insufficient data"
+  val x=average(c,fast,type)?:return "Insufficient data"; val y=average(c,slow,slowType)?:return "Insufficient data"
   return if(a<=b && x>y) "BUY" else if(a>=b && x<y) "SELL" else "No crossover"
  }
  data class Result(val cash: Double,val trades:Int,val drawdown:Double)
