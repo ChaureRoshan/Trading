@@ -29,7 +29,7 @@ internal fun bucket(ts:Long,tf:String):ZonedDateTime? {
  return start.plusMinutes(Duration.between(start,t).toMinutes()/mins*mins)
 }
 internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;val n=c.getSystemService(NotificationManager::class.java);n.createNotificationChannel(NotificationChannel("crossovers","Trading crossover alerts",NotificationManager.IMPORTANCE_HIGH));n.notify((System.currentTimeMillis()%Int.MAX_VALUE).toInt(),Notification.Builder(c,"crossovers").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("CHAURE • Crossover").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build())}
-@Composable fun LivePanel(token:String,key:String,tf:String,fast:Int,slow:Int,type:Average,history:List<Candle>){
+@Composable fun LivePanel(token:String,key:String,tf:String,fast:Int,slow:Int,type:Average,history:List<Candle>,visible:Boolean=true){
  val c=LocalContext.current
  var running by remember(token,key,tf,fast,slow,type,history){mutableStateOf(false)}
  var status by remember{mutableStateOf("Stopped")}
@@ -67,6 +67,7 @@ internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c
    }catch(e:CancellationException){throw e}catch(e:Exception){status="Disconnected — reconnecting";prior=null;delay(delayMs);delayMs=(delayMs*2).coerceAtMost(60000)}
   }
  }
+ if(!visible)return
  Text("Live market monitor",style=MaterialTheme.typography.titleLarge)
  Text("Single instrument • provisional and observed candle-close signals • screen active")
  Text(if(running&&tick!=null&&now-tick!!.time>30000)"STALE / no recent trade" else status)
