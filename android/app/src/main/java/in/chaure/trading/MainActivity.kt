@@ -26,19 +26,21 @@ import java.time.ZoneId
 class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF63E6BE),secondary=Color(0xFF90CAF9),background=Color(0xFF0B101B),surface=Color(0xFF141C2B),surfaceVariant=Color(0xFF202C3D))){Screen()}}}}
 @Composable fun Screen(){
  val context=LocalContext.current;val scope=rememberCoroutineScope()
- var page by remember{mutableStateOf("Home")};var token by remember{mutableStateOf(runCatching{TokenVault.load(context)}.getOrDefault(""))};var draft by remember{mutableStateOf(token)}
+ var page by remember{mutableStateOf("Home")}; var auto by remember{mutableStateOf(false)};var launchMonitor by remember{mutableIntStateOf(0)};var token by remember{mutableStateOf(runCatching{TokenVault.load(context)}.getOrDefault(""))};var draft by remember{mutableStateOf(token)}
  var query by remember{mutableStateOf("")};var key by remember{mutableStateOf("")};var name by remember{mutableStateOf("")};var results by remember{mutableStateOf<List<Pair<String,String>>>(emptyList())}
  var candles by remember{mutableStateOf<List<Candle>>(emptyList())};var tf by remember{mutableStateOf("5m")};var fast by remember{mutableStateOf("9")};var slow by remember{mutableStateOf("21")};var type by remember{mutableStateOf(Average.EMA)}
  var status by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var checked by remember{mutableStateOf(false)};var refresh by remember{mutableIntStateOf(0)}
  val f=fast.toIntOrNull();val s=slow.toIntOrNull();val valid=f!=null&&s!=null&&f in 1 until s&&s<=500
- fun select(label:String,id:String){if(busy)return;name=label;key=id;candles=emptyList();status="";page="Chart";refresh++}
+ fun select(label:String,id:String){if(busy)return;auto=false;name=label;key=id;candles=emptyList();status="";page="Chart";refresh++}
  LaunchedEffect(key,tf,token,refresh){
+  auto=false;
   if(key.isBlank()||token.isBlank())return@LaunchedEffect
   busy=true;candles=emptyList();status="Loading market candles…"
   try{val unit=when(tf){"1D"->"days";"1h"->"hours";else->"minutes"};val n=if(tf=="1D"||tf=="1h")1 else tf.dropLast(1).toInt();val loaded=withContext(Dispatchers.IO){Upstox.recent(key,unit,n,token)};candles=loaded.candles;checked=true;status=if(candles.isEmpty())"No candles returned." else if(loaded.warning!=null)"Historical data only: "+loaded.warning else "Broker candles loaded"}
   catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){status=e.message?:"Unable to load market data"}finally{busy=false}
  }
  fun search(){if(busy||query.isBlank())return;if(token.isBlank()){page="Settings";return};scope.launch{busy=true;status="Searching…";try{results=withContext(Dispatchers.IO){Upstox.search(query.trim(),token)};checked=true;status=if(results.isEmpty())"No matching instruments" else ""}catch(e:Exception){status=e.message?:"Search failed"}finally{busy=false}}}
+ LaunchedEffect(fast,slow,type){auto=false}
  val tabs=listOf("Home","Chart","Signals","Paper","More")
  Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().systemBarsPadding()){
  Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("CHAURE",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary);Text("Trading Intelligence",style=MaterialTheme.typography.labelMedium)};TextButton(onClick={page="Settings"}){Text(if(checked)"API ready" else if(token.isBlank())"Connect" else "Token saved")}}
@@ -52,19 +54,19 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  }
  "Chart"->{Text(if(name.isBlank())"Market chart" else name,style=MaterialTheme.typography.headlineMedium);if(key.isBlank()){Text("Choose an instrument from Home.");Button(onClick={page="Home"}){Text("Find instrument")}}else{Row{listOf("1m","3m","5m","15m").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})}};Row{listOf("30m","1h","1D").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})};TextButton(onClick={refresh++},enabled=!busy){Text("Reload")}}
  if(busy)LinearProgressIndicator(Modifier.fillMaxWidth());Text(status);if(candles.isNotEmpty()&&!valid){ChartView(candles)}
- TextButton(onClick={page="Strategy"}){Text("Strategy: ${type.name} $fast/$slow  ›")};if(!valid)Text("Choose valid moving-average periods in Strategy.")}}
+ Row{TextButton(onClick={page="Strategy"}){Text("${type.name} $fast/$slow ›")};TextButton(onClick={page="Backtest"},enabled=valid&&candles.isNotEmpty()){Text("Backtest ›")}};if(!valid)Text("Choose valid moving-average periods in Strategy.")}}
  "Settings"->{Text("Broker connection",style=MaterialTheme.typography.headlineMedium);Text("Paste your Upstox access or analytics token. Never share it with anyone.");OutlinedTextField(draft,{draft=it},label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),singleLine=true)
  Button(enabled=draft.isNotBlank()&&!busy,onClick={scope.launch{busy=true;try{val t=draft.trim();withContext(Dispatchers.IO){Upstox.search("RELIANCE",t);TokenVault.save(context,t)};token=t;checked=true;status="Upstox connection verified";page="Home"}catch(e:Exception){status=e.message?:"Connection failed"}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(if(busy)"Checking…" else "Connect and save")}
  Text(status);TextButton(onClick={TokenVault.clear(context);token="";draft="";checked=false;candles=emptyList();status="Disconnected"}){Text("Disconnect")};Text("Encrypted local storage • paper trading only")}
  "Strategy"->{Text("Crossover strategy",style=MaterialTheme.typography.headlineMedium);Text("Select moving average and periods.");Row{Average.entries.forEach{v->TextButton(onClick={type=v}){Text(v.name,color=if(type==v)MaterialTheme.colorScheme.primary else Color.LightGray)}}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(fast,{fast=it},label={Text("Fast period")},modifier=Modifier.weight(1f));OutlinedTextField(slow,{slow=it},label={Text("Slow period")},modifier=Modifier.weight(1f))};SavedRules(key,tf,fast,slow,type){r->fast=r.fast.toString();slow=r.slow.toString();type=r.average;tf=r.timeframe;key=r.instrument;name=r.instrument;page="Chart"};Button(enabled=valid,onClick={page="Chart"}){Text("Apply to chart")}}
  "Signals"->SignalPage()
- "Paper"->{Text("Paper portfolio",style=MaterialTheme.typography.headlineMedium);Text("Selected instrument: "+name.ifBlank{"None — choose on Home"});PaperPanel(key,candles.lastOrNull()?.close)}
+ "Paper"->{Text("Paper portfolio",style=MaterialTheme.typography.headlineMedium);Text("Selected instrument: "+name.ifBlank{"None — choose on Home"});AutoPortfolio(auto,{auto=false});PaperPanel(key,candles.lastOrNull()?.close)}
  "Scanner"->ScannerPage(token)
  "Indicators"->IndicatorPage(candles)
- "Backtest"->{Text("Strategy backtest",style=MaterialTheme.typography.headlineMedium);if(valid&&candles.isNotEmpty())AdvancedBacktestPage(candles,f!!,s!!,type)else Text("Choose an instrument and load its chart first.")}
+ "Backtest"->{Text("Strategy backtest",style=MaterialTheme.typography.headlineMedium);if(valid&&candles.isNotEmpty()){AdvancedBacktestPage(candles,f!!,s!!,type);AutoSetup(key,tf,f!!,s!!,type,candles, onActivate={auto=true;launchMonitor++;page="Chart"})}else Text("Choose an instrument and load its chart first.")}
  "More"->{Text("Research & settings",style=MaterialTheme.typography.headlineMedium);listOf("Scanner","Strategy","Indicators","Backtest","Settings").forEach{p->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Text(p,Modifier.padding(20.dp),style=MaterialTheme.typography.titleMedium)}}}
  }
- if(valid) LivePanel(token,key,tf,f!!,s!!,type,candles,visible=page=="Chart"&&key.isNotBlank())
+ if(valid) LivePanel(token,key,tf,f!!,s!!,type,candles,visible=page=="Chart"&&key.isNotBlank(),autoPaper=auto,startRequest=launchMonitor,onStopped={auto=false})
  Spacer(Modifier.height(12.dp))
  }
  NavigationBar{tabs.forEach{p->NavigationBarItem(selected=page==p||(p=="More"&&page !in tabs),onClick={page=p},icon={Text(when(p){"Home"->"⌂";"Chart"->"▥";"Signals"->"↗";"Paper"->"₹";else->"•••"},style=MaterialTheme.typography.titleLarge)},label={Text(p)})}}
