@@ -23,32 +23,50 @@ import java.time.LocalDate
 import java.time.ZoneId
 class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF63E6BE),secondary=Color(0xFF90CAF9),background=Color(0xFF0B101B),surface=Color(0xFF141C2B),surfaceVariant=Color(0xFF202C3D))){Screen()}}}}
 @Composable fun Screen(){
- var page by remember{mutableStateOf("Markets")}; val context=LocalContext.current; var token by remember{mutableStateOf(runCatching{TokenVault.load(context)}.getOrDefault(""))};var query by remember{mutableStateOf("NIFTY")};var key by remember{mutableStateOf("")};var results by remember{mutableStateOf<List<Pair<String,String>>>(emptyList())};var candles by remember{mutableStateOf<List<Candle>>(emptyList())};var status by remember{mutableStateOf("DISCONNECTED — no live feed")};var busy by remember{mutableStateOf(false)};var fast by remember{mutableStateOf("9")};var slow by remember{mutableStateOf("21")};var type by remember{mutableStateOf(Average.EMA)};var tf by remember{mutableStateOf("5m")};val today=LocalDate.now(ZoneId.of("Asia/Kolkata"));var from by remember{mutableStateOf(today.minusDays(7).toString())};var to by remember{mutableStateOf(today.toString())};var report by remember{mutableStateOf("")};var capital by remember{mutableStateOf("100000")};var fee by remember{mutableStateOf("0.1")};val scope=rememberCoroutineScope()
- fun work(action:suspend ()->Unit){busy=true;scope.launch{try{action()}catch(e:Exception){status="Error: ${e.message?.take(120)}"}finally{busy=false}}}
- Column(Modifier.fillMaxSize().systemBarsPadding()){ Surface(Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface){Column(Modifier.padding(16.dp)){Text("CHAURE",style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.primary);Text("TRADING INTELLIGENCE  /  v0.4",style=MaterialTheme.typography.labelSmall)}}; Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
- Text(page,style=MaterialTheme.typography.headlineMedium); if(page=="More"){listOf("Scanner","Indicators","Signals","Backtest","Settings").forEach{p->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(20.dp)){Text(p,style=MaterialTheme.typography.titleLarge);Text("Open $p",style=MaterialTheme.typography.bodySmall)}}}}; if(page=="Markets"||page=="Settings") Text(status,color=Color(0xFFFFC56D)); if(page=="Settings"){
- OutlinedTextField(token,{token=it},label={Text("Upstox access token")},visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),singleLine=true)
- Row { Button(onClick={status=runCatching{TokenVault.save(context,token.trim());"Encrypted token saved"}.getOrElse{"Unable to save token"}}){Text("Save token")}; TextButton(onClick={TokenVault.clear(context);token=""}){Text("Forget token")} }
- Text("Your token is encrypted on this device. No broker order execution."); }; if(page=="Markets"){
- OutlinedTextField(query,{query=it},label={Text("NSE instrument search")},modifier=Modifier.fillMaxWidth());Button(enabled=!busy&&token.isNotBlank()&&query.isNotBlank(),onClick={work{results=withContext(Dispatchers.IO){Upstox.search(query,token)};status="Instrument search complete; live feed disconnected"}}){Text("Find instruments")}
- results.forEach{(name,id)->TextButton(enabled=!busy,onClick={key=id;candles=emptyList();report=""}){Text(name)}}
- OutlinedTextField(key,{key=it;candles=emptyList();report=""},enabled=!busy,label={Text("Instrument key")},modifier=Modifier.fillMaxWidth())
- Text("Timeframe: $tf");Row{listOf("1m","3m","5m","15m").forEach{v->TextButton(enabled=!busy,onClick={tf=v;candles=emptyList();report=""}){Text(v)}}};Row{listOf("30m","1h","1D").forEach{v->TextButton(enabled=!busy,onClick={tf=v;candles=emptyList();report=""}){Text(v)}}}
- OutlinedTextField(from,{from=it},label={Text("From YYYY-MM-DD")});OutlinedTextField(to,{to=it},label={Text("To YYYY-MM-DD")})
- Button(enabled=!busy&&token.isNotBlank()&&key.isNotBlank(),onClick={work{val unit=if(tf=="1D")"days" else if(tf=="1h")"hours" else "minutes";val n=if(tf=="1D"||tf=="1h")1 else tf.dropLast(1).toInt();candles=withContext(Dispatchers.IO){Upstox.history(key,unit,n,from,to,token)};report="";status="HISTORICAL — ${candles.size} candles; not live"}}){Text(if(busy)"Loading…" else "Load historical chart")}
- if(candles.isNotEmpty()){Text("Last historical close: ₹${candles.last().close}");ChartView(candles)}
- }; if(page=="Strategy"){ Text("Crossover strategy",style=MaterialTheme.typography.titleLarge);Row{Average.entries.forEach{v->TextButton(onClick={type=v;report=""}){Text(v.name,color=if(v==type)Color(0xFF68DBC3) else Color.LightGray)}}}
- Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(fast,{fast=it;report=""},label={Text("Fast")},modifier=Modifier.weight(1f));OutlinedTextField(slow,{slow=it;report=""},label={Text("Slow")},modifier=Modifier.weight(1f))}
- SavedRules(key,tf,fast,slow,type){r->fast=r.fast.toString();slow=r.slow.toString();type=r.average;tf=r.timeframe;key=r.instrument;candles=emptyList();report=""}; }; val f=fast.toIntOrNull();val s=slow.toIntOrNull();val valid=f!=null&&s!=null&&f>0&&s>f
- if(page=="Strategy"&&valid&&candles.isNotEmpty()){Text("Historical signal: ${Engine.cross(candles,f!!,s!!,type)}");Text("Fast: ${Engine.average(candles,f!!,type)} | Slow: ${Engine.average(candles,s!!,type)}")}
- if(page=="Paper") PaperPanel(key,candles.lastOrNull()?.close)
- if(page=="Signals") SignalPage()
- if(page=="Scanner") ScannerPage(token.trim())
- if(page=="Indicators") IndicatorPage(candles)
- if(valid) LivePanel(token.trim(),key,tf,f!!,s!!,type,candles,visible=page=="Live")
- if(page=="Backtest"){ Text("Backtesting",style=MaterialTheme.typography.titleLarge);OutlinedTextField(capital,{capital=it},label={Text("Virtual capital ₹")});OutlinedTextField(fee,{fee=it},label={Text("Cost per fill (%)")});Button(enabled=valid&&candles.isNotEmpty(),onClick={try{val r=Engine.backtest(candles,f!!,s!!,type,capital.toDouble(),fee.toDouble());report="Marked-to-market equity: ₹%.2f\nExecuted fills: %d\nMax close-based drawdown: %.2f%%".format(r.cash,r.trades,r.drawdown)}catch(e:Exception){report="Invalid backtest settings"}}){Text("Run historical backtest")};Text(report);Text("Next-bar open execution; configurable combined costs; long-only. Not tick-level or investment advice.")
- if(valid&&candles.isNotEmpty()) AdvancedBacktestPage(candles,f!!,s!!,type); } }
- NavigationBar { listOf("Markets","Live","Strategy","Paper","More").forEach{p->NavigationBarItem(selected=page==p||(p=="More"&&page in listOf("Scanner","Indicators","Signals","Backtest","Settings")),onClick={page=p},icon={Text(when(p){"Markets"->"▥";"Live"->"↗";"Strategy"->"ƒ";"Paper"->"₹";else->"•••"},style=MaterialTheme.typography.titleLarge)},label={Text(p)})} }; }
+ val context=LocalContext.current;val scope=rememberCoroutineScope()
+ var page by remember{mutableStateOf("Home")};var token by remember{mutableStateOf(runCatching{TokenVault.load(context)}.getOrDefault(""))};var draft by remember{mutableStateOf(token)}
+ var query by remember{mutableStateOf("")};var key by remember{mutableStateOf("")};var name by remember{mutableStateOf("")};var results by remember{mutableStateOf<List<Pair<String,String>>>(emptyList())}
+ var candles by remember{mutableStateOf<List<Candle>>(emptyList())};var tf by remember{mutableStateOf("5m")};var fast by remember{mutableStateOf("9")};var slow by remember{mutableStateOf("21")};var type by remember{mutableStateOf(Average.EMA)}
+ var status by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var checked by remember{mutableStateOf(false)};var refresh by remember{mutableIntStateOf(0)}
+ val f=fast.toIntOrNull();val s=slow.toIntOrNull();val valid=f!=null&&s!=null&&f in 1 until s&&s<=500
+ fun select(label:String,id:String){if(busy)return;name=label;key=id;candles=emptyList();status="";page="Chart";refresh++}
+ LaunchedEffect(key,tf,token,refresh){
+  if(key.isBlank()||token.isBlank())return@LaunchedEffect
+  busy=true;candles=emptyList();status="Loading market candles…"
+  try{val unit=when(tf){"1D"->"days";"1h"->"hours";else->"minutes"};val n=if(tf=="1D"||tf=="1h")1 else tf.dropLast(1).toInt();candles=withContext(Dispatchers.IO){Upstox.recent(key,unit,n,token)};checked=true;status=if(candles.isEmpty())"No candles returned. Try a different instrument." else "Historical and intraday candles loaded"}
+  catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){status=e.message?:"Unable to load market data"}finally{busy=false}
+ }
+ fun search(){if(busy||query.isBlank())return;if(token.isBlank()){page="Settings";return};scope.launch{busy=true;status="Searching…";try{results=withContext(Dispatchers.IO){Upstox.search(query.trim(),token)};checked=true;status=if(results.isEmpty())"No matching instruments" else ""}catch(e:Exception){status=e.message?:"Search failed"}finally{busy=false}}}
+ val tabs=listOf("Home","Chart","Signals","Paper","More")
+ Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().systemBarsPadding()){
+ Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween){Column{Text("CHAURE",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary);Text("Trading Intelligence",style=MaterialTheme.typography.labelMedium)};TextButton(onClick={page="Settings"}){Text(if(checked)"API ready" else if(token.isBlank())"Connect" else "Token saved")}}
+ Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+ when(page){
+ "Home"->{Text("Market overview",style=MaterialTheme.typography.headlineMedium);if(token.isBlank()){ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text("Connect your Upstox account",style=MaterialTheme.typography.titleLarge);Text("One-time setup to access your market data.");Button(onClick={page="Settings"}){Text("Connect Upstox")}}}}
+ OutlinedTextField(query,{query=it},label={Text("Search stocks, Nifty or Bank Nifty")},singleLine=true,modifier=Modifier.fillMaxWidth());Button(enabled=!busy&&query.isNotBlank(),onClick={search()},modifier=Modifier.fillMaxWidth()){Text("Search instruments")}
+ if(status.isNotBlank())Text(status)
+ results.forEach{(label,id)->ElevatedCard(onClick={select(label,id)},enabled=!busy,modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(label,style=MaterialTheme.typography.titleMedium);Text("Open chart  ›",color=MaterialTheme.colorScheme.primary)}}}
+ Text("Research tools",style=MaterialTheme.typography.titleLarge);listOf("Scanner" to "Watch market quotes","Strategy" to "Configure crossover rules","Backtest" to "Test on historical data").forEach{(p,desc)->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(p,style=MaterialTheme.typography.titleMedium);Text(desc)}}}
+ }
+ "Chart"->{Text(if(name.isBlank())"Market chart" else name,style=MaterialTheme.typography.headlineMedium);if(key.isBlank()){Text("Choose an instrument from Home.");Button(onClick={page="Home"}){Text("Find instrument")}}else{Row{listOf("1m","3m","5m","15m").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})}};Row{listOf("30m","1h","1D").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})};TextButton(onClick={refresh++},enabled=!busy){Text("Reload")}}
+ if(busy)LinearProgressIndicator(Modifier.fillMaxWidth());Text(status);if(candles.isNotEmpty()){Text("₹%.2f".format(candles.last().close),style=MaterialTheme.typography.headlineLarge);Text("Latest fetched candle • not a live quote");ChartView(candles,f?:9,s?:21,type)}
+ TextButton(onClick={page="Strategy"}){Text("Strategy: ${type.name} $fast/$slow  ›")};if(!valid)Text("Choose valid moving-average periods in Strategy.")}}
+ "Settings"->{Text("Broker connection",style=MaterialTheme.typography.headlineMedium);Text("Paste your Upstox access or analytics token. Never share it with anyone.");OutlinedTextField(draft,{draft=it},label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),singleLine=true)
+ Button(enabled=draft.isNotBlank()&&!busy,onClick={scope.launch{busy=true;try{val t=draft.trim();withContext(Dispatchers.IO){Upstox.search("RELIANCE",t);TokenVault.save(context,t)};token=t;checked=true;status="Upstox connection verified";page="Home"}catch(e:Exception){status=e.message?:"Connection failed"}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(if(busy)"Checking…" else "Connect and save")}
+ Text(status);TextButton(onClick={TokenVault.clear(context);token="";draft="";checked=false;candles=emptyList();status="Disconnected"}){Text("Disconnect")};Text("Encrypted local storage • paper trading only")}
+ "Strategy"->{Text("Crossover strategy",style=MaterialTheme.typography.headlineMedium);Text("Select moving average and periods.");Row{Average.entries.forEach{v->TextButton(onClick={type=v}){Text(v.name,color=if(type==v)MaterialTheme.colorScheme.primary else Color.LightGray)}}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(fast,{fast=it},label={Text("Fast period")},modifier=Modifier.weight(1f));OutlinedTextField(slow,{slow=it},label={Text("Slow period")},modifier=Modifier.weight(1f))};SavedRules(key,tf,fast,slow,type){r->fast=r.fast.toString();slow=r.slow.toString();type=r.average;tf=r.timeframe;key=r.instrument;name=r.instrument;page="Chart"};Button(enabled=valid,onClick={page="Chart"}){Text("Apply to chart")}}
+ "Signals"->SignalPage()
+ "Paper"->{Text("Paper portfolio",style=MaterialTheme.typography.headlineMedium);Text("Selected instrument: "+name.ifBlank{"None — choose on Home"});PaperPanel(key,candles.lastOrNull()?.close)}
+ "Scanner"->ScannerPage(token)
+ "Indicators"->IndicatorPage(candles)
+ "Backtest"->{Text("Strategy backtest",style=MaterialTheme.typography.headlineMedium);if(valid&&candles.isNotEmpty())AdvancedBacktestPage(candles,f!!,s!!,type)else Text("Choose an instrument and load its chart first.")}
+ "More"->{Text("Research & settings",style=MaterialTheme.typography.headlineMedium);listOf("Scanner","Strategy","Indicators","Backtest","Settings").forEach{p->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Text(p,Modifier.padding(20.dp),style=MaterialTheme.typography.titleMedium)}}}
+ }
+ if(valid) LivePanel(token,key,tf,f!!,s!!,type,candles,visible=page=="Chart"&&key.isNotBlank())
+ Spacer(Modifier.height(12.dp))
+ }
+ NavigationBar{tabs.forEach{p->NavigationBarItem(selected=page==p||(p=="More"&&page !in tabs),onClick={page=p},icon={Text(when(p){"Home"->"⌂";"Chart"->"▥";"Signals"->"↗";"Paper"->"₹";else->"•••"},style=MaterialTheme.typography.titleLarge)},label={Text(p)})}}
+ }}
 }
 @Composable fun ChartView(all:List<Candle>,fast:Int=9,slow:Int=21,type:Average=Average.EMA){
  if(all.isEmpty())return

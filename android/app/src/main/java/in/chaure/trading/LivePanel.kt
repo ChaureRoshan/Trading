@@ -64,17 +64,17 @@ internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c
       prior=r
      }
     }}
-   }catch(e:CancellationException){throw e}catch(e:Exception){status="Disconnected — reconnecting";prior=null;delay(delayMs);delayMs=(delayMs*2).coerceAtMost(60000)}
+   }catch(e:CancellationException){throw e}catch(e:Exception){status=(e.message?:"Disconnected")+" — retrying";prior=null;delay(delayMs);delayMs=(delayMs*2).coerceAtMost(60000)}
   }
  }
  if(!visible)return
  Text("Live market monitor",style=MaterialTheme.typography.titleLarge)
- Text("Single instrument • provisional and observed candle-close signals • screen active")
+ Text("Live alerts • one instrument • current timeframe")
  Text(if(running&&tick!=null&&now-tick!!.time>30000)"STALE / no recent trade" else status)
  tick?.let{Text("Last traded price ₹${it.price}");Text("Exchange time: ${Instant.ofEpochMilli(it.time).atZone(zone)}")}
  Row{Button(enabled=running|| (token.isNotBlank()&&key.isNotBlank()&&history.size>=slow&&type!=Average.VWMA),onClick={running=!running}){Text(if(running)"Stop live" else "Start live")};TextButton(onClick={if(Build.VERSION.SDK_INT>=33)permission.launch(Manifest.permission.POST_NOTIFICATIONS)}){Text("Enable alerts")}}
  Row{Checkbox(checked=alerts,onCheckedChange={alerts=it});Text("Crossover notifications")}
- Text("Load recent historical candles first. LTPC volume is unavailable; VWMA live mode disabled. First candle may be incomplete. Reconnects discard the partial session state.")
+ Text("Tap Start live after the chart loads. Keep the app open for alerts. Live volume and VWMA are unavailable.")
  if(bars.isNotEmpty()){ChartView(bars,fast,slow,type);val a=Engine.average(bars,fast,type);val b=Engine.average(bars,slow,type);Text("Fast: ${a?.let{String.format("%.2f",it)}} • Slow: ${b?.let{String.format("%.2f",it)}}")}
  events.forEach{Text(it,color=if(it.contains("BUY"))Color(0xFF49D9A0)else Color(0xFFF66C78))}
 }
