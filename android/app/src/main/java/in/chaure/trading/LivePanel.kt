@@ -1,0 +1,79 @@
+package `in`.chaure.trading
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import java.time.*
+import kotlin.math.sign
+
+private val zone=ZoneId.of("Asia/Kolkata")
+private fun bucket(ts:Long,tf:String):ZonedDateTime? {
+ val t=Instant.ofEpochMilli(ts).atZone(zone);val start=t.toLocalDate().atTime(9,15).atZone(zone);val end=t.toLocalDate().atTime(15,30).atZone(zone)
+ if(t.isBefore(start)||!t.isBefore(end))return null
+ val mins=if(tf=="1D")375L else if(tf=="1h")60L else tf.dropLast(1).toLong()
+ return start.plusMinutes(Duration.between(start,t).toMinutes()/mins*mins)
+}
+private fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;val n=c.getSystemService(NotificationManager::class.java);n.createNotificationChannel(NotificationChannel("crossovers","Trading crossover alerts",NotificationManager.IMPORTANCE_HIGH));n.notify((System.currentTimeMillis()%Int.MAX_VALUE).toInt(),Notification.Builder(c,"crossovers").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("CHAURE • Crossover").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build())}
+@Composable fun LivePanel(token:String,key:String,tf:String,fast:Int,slow:Int,type:Average,history:List<Candle>){
+ val c=LocalContext.current
+ var running by remember(token,key,tf,fast,slow,type,history){mutableStateOf(false)}
+ var status by remember{mutableStateOf("Stopped")}
+ var tick by remember{mutableStateOf<Tick?>(null)}
+ var bars by remember{mutableStateOf<List<Candle>>(emptyList())}
+ var events by remember{mutableStateOf<List<String>>(emptyList())}
+ var alerts by remember{mutableStateOf(true)}
+ var now by remember{mutableLongStateOf(System.currentTimeMillis())}
+ val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
+ LaunchedEffect(running){while(running){now=System.currentTimeMillis();delay(1000)}}
+ LaunchedEffect(running,token,key,tf,fast,slow,type,history){
+  if(!running){status="Stopped";return@LaunchedEffect}
+  bars=emptyList();tick=null;events=emptyList()
+  var delayMs=1000L
+  var closed=emptyList<Candle>();var current:Candle?=null;var start:ZonedDateTime?=null;var prior:Double?=null;var lastTs=0L;var lastPrice=0.0
+  fun relation(data:List<Candle>):Double? {val a=Engine.average(data,fast,type)?:return null;val b=Engine.average(data,slow,type)?:return null;return (a-b).sign}
+  fun emitSignal(label:String,q:Tick){val line="$key • $tf • ${type.name} $fast/$slow • $label • ₹${q.price} • ${Instant.ofEpochMilli(q.time).atZone(zone).toLocalTime()}";events=(listOf(line)+events).take(30);if(alerts)notifySignal(c,line)}
+  while(isActive){
+   try{
+    status="Connecting";prior=null;current=null;start=null;lastTs=0L
+    LiveFeed.stream(token,key).collect{e->when(e){
+     is FeedEvent.Status->status=e.message
+     is FeedEvent.Price->{val q=e.tick;tick=q;now=System.currentTimeMillis();status=if(now-q.time>30000||e.initial)"Snapshot / stale quote" else "Receiving live quotes";if(e.initial||now-q.time !in -5000L..30000L)return@collect
+      val b=bucket(q.time,tf)?:return@collect
+      if(q.time<lastTs||(q.time==lastTs&&q.price==lastPrice))return@collect
+      lastTs=q.time;lastPrice=q.price;delayMs=1000L
+      if(start==null){closed=history.filter{h->runCatching{OffsetDateTime.parse(h.time).toInstant().isBefore(b.toInstant())}.getOrDefault(false)};start=b;current=Candle(b.toOffsetDateTime().toString(),q.price,q.price,q.price,q.price,0.0);prior=relation(closed+current!!)}
+      else if(b.isAfter(start)){current?.let{closed=(closed+it).takeLast(2000)};start=b;current=Candle(b.toOffsetDateTime().toString(),q.price,q.price,q.price,q.price,0.0)}
+      else if(b==start){current=current!!.let{it.copy(high=maxOf(it.high,q.price),low=minOf(it.low,q.price),close=q.price)}}else return@collect
+      bars=closed+current!!;val r=relation(bars);val p=prior
+      if(r!=null&&p!=null){if(p<=0&&r>0)emitSignal("PROVISIONAL BUY",q);else if(p>=0&&r<0)emitSignal("PROVISIONAL SELL",q)}
+      prior=r
+     }
+    }}
+   }catch(e:CancellationException){throw e}catch(e:Exception){status="Disconnected — reconnecting";prior=null;delay(delayMs);delayMs=(delayMs*2).coerceAtMost(60000)}
+  }
+ }
+ Text("Live market monitor",style=MaterialTheme.typography.titleLarge)
+ Text("Single instrument • provisional signals • app screen must remain active")
+ Text(if(running&&tick!=null&&now-tick!!.time>30000)"STALE / no recent trade" else status)
+ tick?.let{Text("Last traded price ₹${it.price}");Text("Exchange time: ${Instant.ofEpochMilli(it.time).atZone(zone)}")}
+ Row{Button(enabled=running|| (token.isNotBlank()&&key.isNotBlank()&&history.size>=slow&&type!=Average.VWMA),onClick={running=!running}){Text(if(running)"Stop live" else "Start live")};TextButton(onClick={if(Build.VERSION.SDK_INT>=33)permission.launch(Manifest.permission.POST_NOTIFICATIONS)}){Text("Enable alerts")}}
+ Row{Checkbox(checked=alerts,onCheckedChange={alerts=it});Text("Crossover notifications")}
+ Text("Load recent historical candles first. LTPC volume is unavailable; VWMA live mode disabled. First candle may be incomplete. Reconnects discard the partial session state.")
+ if(bars.isNotEmpty()){ChartView(bars);val a=Engine.average(bars,fast,type);val b=Engine.average(bars,slow,type);Text("Fast: ${a?.let{String.format("%.2f",it)}} • Slow: ${b?.let{String.format("%.2f",it)}}")}
+ events.forEach{Text(it,color=if(it.contains("BUY"))Color(0xFF49D9A0)else Color(0xFFF66C78))}
+}
