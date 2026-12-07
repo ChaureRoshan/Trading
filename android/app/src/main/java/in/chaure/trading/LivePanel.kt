@@ -32,16 +32,16 @@ internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c
 @Composable fun LivePanel(token:String,key:String,tf:String,fast:Int,slow:Int,type:Average,history:List<Candle>,visible:Boolean=true){
  val c=LocalContext.current
  var running by remember(token,key,tf,fast,slow,type,history){mutableStateOf(false)}
- var status by remember{mutableStateOf("Stopped")}
- var tick by remember{mutableStateOf<Tick?>(null)}
- var bars by remember{mutableStateOf<List<Candle>>(emptyList())}
+ var status by remember(token,key,tf,fast,slow,type,history){mutableStateOf("Stopped")}
+ var tick by remember(token,key,tf,history){mutableStateOf<Tick?>(null)}
+ var bars by remember(token,key,tf,history){mutableStateOf<List<Candle>>(emptyList())}
  var events by remember{mutableStateOf<List<String>>(emptyList())}
  var alerts by remember{mutableStateOf(true)}
  var now by remember{mutableLongStateOf(System.currentTimeMillis())}
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
  LaunchedEffect(running){while(running){now=System.currentTimeMillis();delay(1000)}}
  LaunchedEffect(running,token,key,tf,fast,slow,type,history){
-  if(!running){status="Stopped";return@LaunchedEffect}
+  if(!running){status="Stopped";bars=emptyList();tick=null;return@LaunchedEffect}
   bars=emptyList();tick=null;events=emptyList()
   var delayMs=1000L
   var closed=emptyList<Candle>();var current:Candle?=null;var start:ZonedDateTime?=null;var prior:Double?=null;var lastTs=0L;var lastPrice=0.0;var complete=false
@@ -56,7 +56,7 @@ internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c
       val b=bucket(q.time,tf)?:return@collect
       if(q.time<lastTs||(q.time==lastTs&&q.price==lastPrice))return@collect
       lastTs=q.time;lastPrice=q.price;delayMs=1000L
-      if(start==null){closed=history.filter{h->runCatching{OffsetDateTime.parse(h.time).toInstant().isBefore(b.toInstant())}.getOrDefault(false)};start=b;current=Candle(b.toOffsetDateTime().toString(),q.price,q.price,q.price,q.price,0.0);prior=relation(closed+current!!)}
+      if(start==null){closed=history.filter{h->runCatching{OffsetDateTime.parse(h.time).toInstant().isBefore(b.toInstant())}.getOrDefault(false)};start=b;val seed=history.lastOrNull{h->runCatching{bucket(OffsetDateTime.parse(h.time).toInstant().toEpochMilli(),tf)==b}.getOrDefault(false)};current=seed?.copy(high=maxOf(seed.high,q.price),low=minOf(seed.low,q.price),close=q.price)?:Candle(b.toOffsetDateTime().toString(),q.price,q.price,q.price,q.price,0.0);prior=relation(closed+current!!)}
       else if(b.isAfter(start)){val old=start!!;val minutes=if(tf=="1D")375L else if(tf=="1h")60L else tf.dropLast(1).toLong();val contiguous=old.toLocalDate()==b.toLocalDate()&&old.plusMinutes(minutes)==b;current?.let{closed=(closed+it).takeLast(2000);if(complete&&contiguous){val direction=Engine.cross(closed,fast,slow,type);if(direction=="BUY"||direction=="SELL")emitSignal("OBSERVED CLOSE $direction",Tick(it.close,old.plusMinutes(minutes).toInstant().toEpochMilli(),q.previousClose))}};complete=contiguous;start=b;current=Candle(b.toOffsetDateTime().toString(),q.price,q.price,q.price,q.price,0.0)}
       else if(b==start){current=current!!.let{it.copy(high=maxOf(it.high,q.price),low=minOf(it.low,q.price),close=q.price)}}else return@collect
       bars=closed+current!!;val r=relation(bars);val p=prior
@@ -75,6 +75,7 @@ internal fun notifySignal(c:Context,text:String){if(Build.VERSION.SDK_INT>=33&&c
  Row{Button(enabled=running|| (token.isNotBlank()&&key.isNotBlank()&&history.size>=slow&&type!=Average.VWMA),onClick={running=!running}){Text(if(running)"Stop live" else "Start live")};TextButton(onClick={if(Build.VERSION.SDK_INT>=33)permission.launch(Manifest.permission.POST_NOTIFICATIONS)}){Text("Enable alerts")}}
  Row{Checkbox(checked=alerts,onCheckedChange={alerts=it});Text("Crossover notifications")}
  Text("Tap Start live after the chart loads. Keep the app open for alerts. Live volume and VWMA are unavailable.")
- if(bars.isNotEmpty()){ChartView(bars,fast,slow,type);val a=Engine.average(bars,fast,type);val b=Engine.average(bars,slow,type);Text("Fast: ${a?.let{String.format("%.2f",it)}} • Slow: ${b?.let{String.format("%.2f",it)}}")}
+ val shown=if(running&&bars.isNotEmpty())bars else history
+ if(shown.isNotEmpty()){ChartView(shown,fast,slow,type);val a=Engine.average(shown,fast,type);val b=Engine.average(shown,slow,type);Text("Fast: ${a?.let{String.format("%.2f",it)}} • Slow: ${b?.let{String.format("%.2f",it)}}")}
  events.forEach{Text(it,color=if(it.contains("BUY"))Color(0xFF49D9A0)else Color(0xFFF66C78))}
 }

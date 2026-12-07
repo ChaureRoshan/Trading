@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -33,7 +35,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  LaunchedEffect(key,tf,token,refresh){
   if(key.isBlank()||token.isBlank())return@LaunchedEffect
   busy=true;candles=emptyList();status="Loading market candles…"
-  try{val unit=when(tf){"1D"->"days";"1h"->"hours";else->"minutes"};val n=if(tf=="1D"||tf=="1h")1 else tf.dropLast(1).toInt();candles=withContext(Dispatchers.IO){Upstox.recent(key,unit,n,token)};checked=true;status=if(candles.isEmpty())"No candles returned. Try a different instrument." else "Historical and intraday candles loaded"}
+  try{val unit=when(tf){"1D"->"days";"1h"->"hours";else->"minutes"};val n=if(tf=="1D"||tf=="1h")1 else tf.dropLast(1).toInt();val loaded=withContext(Dispatchers.IO){Upstox.recent(key,unit,n,token)};candles=loaded.candles;checked=true;status=if(candles.isEmpty())"No candles returned." else if(loaded.warning!=null)"Historical data only: "+loaded.warning else "Broker candles loaded"}
   catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){status=e.message?:"Unable to load market data"}finally{busy=false}
  }
  fun search(){if(busy||query.isBlank())return;if(token.isBlank()){page="Settings";return};scope.launch{busy=true;status="Searching…";try{results=withContext(Dispatchers.IO){Upstox.search(query.trim(),token)};checked=true;status=if(results.isEmpty())"No matching instruments" else ""}catch(e:Exception){status=e.message?:"Search failed"}finally{busy=false}}}
@@ -49,7 +51,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  Text("Research tools",style=MaterialTheme.typography.titleLarge);listOf("Scanner" to "Watch market quotes","Strategy" to "Configure crossover rules","Backtest" to "Test on historical data").forEach{(p,desc)->ElevatedCard(onClick={page=p},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(p,style=MaterialTheme.typography.titleMedium);Text(desc)}}}
  }
  "Chart"->{Text(if(name.isBlank())"Market chart" else name,style=MaterialTheme.typography.headlineMedium);if(key.isBlank()){Text("Choose an instrument from Home.");Button(onClick={page="Home"}){Text("Find instrument")}}else{Row{listOf("1m","3m","5m","15m").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})}};Row{listOf("30m","1h","1D").forEach{v->FilterChip(selected=tf==v,onClick={tf=v},label={Text(v)})};TextButton(onClick={refresh++},enabled=!busy){Text("Reload")}}
- if(busy)LinearProgressIndicator(Modifier.fillMaxWidth());Text(status);if(candles.isNotEmpty()){Text("₹%.2f".format(candles.last().close),style=MaterialTheme.typography.headlineLarge);Text("Latest fetched candle • not a live quote");ChartView(candles,f?:9,s?:21,type)}
+ if(busy)LinearProgressIndicator(Modifier.fillMaxWidth());Text(status);if(candles.isNotEmpty()&&!valid){ChartView(candles)}
  TextButton(onClick={page="Strategy"}){Text("Strategy: ${type.name} $fast/$slow  ›")};if(!valid)Text("Choose valid moving-average periods in Strategy.")}}
  "Settings"->{Text("Broker connection",style=MaterialTheme.typography.headlineMedium);Text("Paste your Upstox access or analytics token. Never share it with anyone.");OutlinedTextField(draft,{draft=it},label={Text("Access token")},visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),singleLine=true)
  Button(enabled=draft.isNotBlank()&&!busy,onClick={scope.launch{busy=true;try{val t=draft.trim();withContext(Dispatchers.IO){Upstox.search("RELIANCE",t);TokenVault.save(context,t)};token=t;checked=true;status="Upstox connection verified";page="Home"}catch(e:Exception){status=e.message?:"Connection failed"}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(if(busy)"Checking…" else "Connect and save")}
@@ -70,17 +72,24 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
 }
 @Composable fun ChartView(all:List<Candle>,fast:Int=9,slow:Int=21,type:Average=Average.EMA){
  if(all.isEmpty())return
- var count by remember{mutableIntStateOf(80)};var offset by remember(all.size){mutableIntStateOf(0)}
- val end=(all.size-offset).coerceAtLeast(1);val begin=(end-count).coerceAtLeast(0)
- val c=all.subList(begin,end)
+ var count by remember{mutableIntStateOf(50)};var offset by remember{mutableIntStateOf(0)};var picked by remember{mutableIntStateOf(-1)}
+ val end=(all.size-offset).coerceIn(1,all.size);val begin=(end-count).coerceAtLeast(0);val c=all.subList(begin,end)
  val lines=remember(all,begin,end,fast,slow,type){listOf(fast,slow).map{n->(begin until end).map{i->Engine.average(all.subList(0,i+1),n,type)}}}
- Row{TextButton(onClick={count=(count-20).coerceAtLeast(20)}){Text("Zoom +")};TextButton(onClick={count=(count+20).coerceAtMost(200)}){Text("Zoom −")};TextButton(onClick={offset=0}){Text("Latest")}}
- Text("Fast $fast (cyan) • Slow $slow (amber)")
- Canvas(Modifier.fillMaxWidth().height(260.dp).pointerInput(all.size,count){detectHorizontalDragGestures{change,amount->change.consume();val delta=(amount/5).toInt();offset=(offset+delta).coerceIn(0,(all.size-1).coerceAtLeast(0))}}){
- val values=lines.flatten().filterNotNull();val lo=minOf(c.minOf{it.low},values.minOrNull()?:Double.MAX_VALUE);val hi=maxOf(c.maxOf{it.high},values.maxOrNull()?:-Double.MAX_VALUE);val range=(hi-lo).coerceAtLeast(0.0001);val y:(Double)->Float={p->size.height*(1-((p-lo)/range).toFloat())};val step=size.width/c.size
- c.forEachIndexed{i,b->val x=step*(i+0.5f);val color=if(b.close>=b.open)Color(0xFF49D9A0)else Color(0xFFF66C78);drawLine(color,Offset(x,y(b.high)),Offset(x,y(b.low)),1f);drawLine(color,Offset(x,y(b.open)),Offset(x,y(b.close)),(step*.65f).coerceAtLeast(1f))}
+ val selected=c.getOrNull(picked)?:c.last()
+ Text("₹%.2f".format(selected.close),style=MaterialTheme.typography.headlineLarge)
+ Text(selected.time.replace("T"," ").take(16)+" IST",style=MaterialTheme.typography.labelMedium)
+ Text("O %.2f  H %.2f  L %.2f  C %.2f".format(selected.open,selected.high,selected.low,selected.close),style=MaterialTheme.typography.labelSmall)
+ Row{TextButton(onClick={count=(count-10).coerceAtLeast(10);picked=-1}){Text("Zoom +")};TextButton(onClick={count=(count+10).coerceAtMost(200);picked=-1}){Text("Zoom −")};TextButton(onClick={offset=0;picked=-1}){Text("Latest")}}
+ Text("${type.name} $fast • cyan   /   $slow • amber",style=MaterialTheme.typography.labelMedium)
+ Canvas(Modifier.fillMaxWidth().height(330.dp).pointerInput(all.size,count){var remainder=0f;detectHorizontalDragGestures{change,amount->change.consume();remainder+=amount;val delta=(remainder/8).toInt();remainder-=delta*8;offset=(offset+delta).coerceIn(0,all.lastIndex);picked=-1}}.pointerInput(begin,end){detectTapGestures{p->val width=(size.width-76.dp.toPx()).coerceAtLeast(1f);picked=(p.x/width*c.size).toInt().coerceIn(0,c.lastIndex)}}){
+ val axis=76.dp.toPx();val plot=(size.width-axis).coerceAtLeast(1f);val top=12.dp.toPx();val bottom=size.height-28.dp.toPx()
+ val values=lines.flatten().filterNotNull();val min=minOf(c.minOf{it.low},values.minOrNull()?:Double.MAX_VALUE);val max=maxOf(c.maxOf{it.high},values.maxOrNull()?:-Double.MAX_VALUE);val pad=((max-min)*0.08).coerceAtLeast(max*0.0001);val lo=min-pad;val hi=max+pad;val range=hi-lo;val y:(Double)->Float={p->bottom-(bottom-top)*((p-lo)/range).toFloat()};val step=plot/c.size
+ val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.LTGRAY;textSize=10.dp.toPx()}
+ for(i in 0..5){val p=lo+range*i/5;val yy=y(p);drawLine(Color(0xFF293448),Offset(0f,yy),Offset(plot,yy),1f);drawContext.canvas.nativeCanvas.drawText("%.2f".format(p),plot+4.dp.toPx(),yy+4.dp.toPx(),paint)}
+ c.forEachIndexed{i,b->val x=step*(i+.5f);val color=if(b.close>=b.open)Color(0xFF49D9A0)else Color(0xFFF66C78);drawLine(color,Offset(x,y(b.high)),Offset(x,y(b.low)),1.5f);drawLine(color,Offset(x,y(b.open)),Offset(x,y(b.close)),(step*.65f).coerceAtLeast(1f));if(i%(c.size/4).coerceAtLeast(1)==0){val text=if(b.time.length>=16)b.time.substring(5,10)+" "+b.time.substring(11,16)else b.time;drawContext.canvas.nativeCanvas.drawText(text,x.coerceAtMost((plot-65.dp.toPx()).coerceAtLeast(0f)),size.height-5.dp.toPx(),paint)}}
  lines.forEachIndexed{j,line->for(i in 1 until line.size){val p=line[i-1];val q=line[i];if(p!=null&&q!=null)drawLine(if(j==0)Color.Cyan else Color(0xFFFFC56D),Offset(step*(i-.5f),y(p)),Offset(step*(i+.5f),y(q)),2f)}}
- for(i in 1 until c.size){val a=lines[0][i-1];val b=lines[1][i-1];val x=lines[0][i];val z=lines[1][i];if(a!=null&&b!=null&&x!=null&&z!=null){if(a<=b&&x>z)drawCircle(Color.Green,4f,Offset(step*(i+.5f),y(c[i].low)));else if(a>=b&&x<z)drawCircle(Color.Red,4f,Offset(step*(i+.5f),y(c[i].high)))}}
+ for(i in 1 until c.size){val p=lines[0][i-1];val q=lines[1][i-1];val r=lines[0][i];val s=lines[1][i];if(p!=null&&q!=null&&r!=null&&s!=null){if(p<=q&&r>s)drawCircle(Color.Green,4f,Offset(step*(i+.5f),y(c[i].low)));else if(p>=q&&r<s)drawCircle(Color.Red,4f,Offset(step*(i+.5f),y(c[i].high)))}}
+ if(picked in c.indices){val x=step*(picked+.5f);drawLine(Color.LightGray,Offset(x,top),Offset(x,bottom),1f);drawLine(Color.LightGray,Offset(0f,y(selected.close)),Offset(plot,y(selected.close)),1f)}
  }
- Text("Green/red dots: candle-series crossovers; final live candle is provisional.")
+ Text("Tap a candle for OHLC • drag to navigate • latest live bar is provisional",style=MaterialTheme.typography.labelSmall)
 }

@@ -14,13 +14,14 @@ object Upstox {
   val a=get("/v3/historical-candle/${encode(key)}/$unit/$interval/$to/$from",token).getJSONObject("data").getJSONArray("candles")
   return (0 until a.length()).map{val r=a.getJSONArray(it);Candle(r.getString(0),r.getDouble(1),r.getDouble(2),r.getDouble(3),r.getDouble(4),r.getDouble(5))}.sortedBy{it.time}
  }
- fun recent(key:String,unit:String,interval:Int,token:String):List<Candle>{
+ data class Recent(val candles:List<Candle>,val warning:String?)
+ fun recent(key:String,unit:String,interval:Int,token:String):Recent{
  val today=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
  val days=if(unit=="days")450L else if(unit=="hours")80L else 25L
  val old=history(key,unit,interval,today.minusDays(days).toString(),today.minusDays(1).toString(),token)
- val a=get("/v3/historical-candle/intraday/${encode(key)}/$unit/$interval",token).getJSONObject("data").getJSONArray("candles")
+ val currentResult=runCatching { val a=get("/v3/historical-candle/intraday/${encode(key)}/$unit/$interval",token).getJSONObject("data").getJSONArray("candles")
  val current=(0 until a.length()).map{val r=a.getJSONArray(it);Candle(r.getString(0),r.getDouble(1),r.getDouble(2),r.getDouble(3),r.getDouble(4),r.getDouble(5))}
- return (old+current).distinctBy{it.time}.sortedBy{it.time}
+ current }; val current=currentResult.getOrDefault(emptyList()); val merged=(old+current).filter{b->listOf(b.open,b.high,b.low,b.close).all{it.isFinite()&&it>0}&&b.high>=maxOf(b.open,b.close)&&b.low<=minOf(b.open,b.close)}.associateBy{java.time.OffsetDateTime.parse(it.time).toInstant()}.toSortedMap().values.toList(); return Recent(merged,currentResult.exceptionOrNull()?.message)
  }
  fun search(query:String,token:String):List<Pair<String,String>> {
   val a=get("/v2/instruments/search?query=${encode(query)}&exchanges=NSE&records=20&page_number=1",token).getJSONArray("data")
