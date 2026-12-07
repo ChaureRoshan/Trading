@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +40,23 @@ class MainActivity:ComponentActivity(){override fun onCreate(savedInstanceState:
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(fast,{fast=it;report=""},label={Text("Fast")},modifier=Modifier.weight(1f));OutlinedTextField(slow,{slow=it;report=""},label={Text("Slow")},modifier=Modifier.weight(1f))}
  val f=fast.toIntOrNull();val s=slow.toIntOrNull();val valid=f!=null&&s!=null&&f>0&&s>f
  if(valid&&candles.isNotEmpty()){Text("Historical signal: ${Engine.cross(candles,f!!,s!!,type)}");Text("Fast: ${Engine.average(candles,f!!,type)} | Slow: ${Engine.average(candles,s!!,type)}")}
+ PaperPanel(key,candles.lastOrNull()?.close)
  if(valid) LivePanel(token.trim(),key,tf,f!!,s!!,type,candles)
  Text("Backtesting",style=MaterialTheme.typography.titleLarge);OutlinedTextField(capital,{capital=it},label={Text("Virtual capital ₹")});OutlinedTextField(fee,{fee=it},label={Text("Cost per fill (%)")});Button(enabled=valid&&candles.isNotEmpty(),onClick={try{val r=Engine.backtest(candles,f!!,s!!,type,capital.toDouble(),fee.toDouble());report="Marked-to-market equity: ₹%.2f\nExecuted fills: %d\nMax close-based drawdown: %.2f%%".format(r.cash,r.trades,r.drawdown)}catch(e:Exception){report="Invalid backtest settings"}}){Text("Run historical backtest")};Text(report);Text("Next-bar open execution; configurable combined costs; long-only. Not tick-level or investment advice.")
  }}}
-@Composable fun ChartView(all:List<Candle>){val c=all.takeLast(80);Canvas(Modifier.fillMaxWidth().height(220.dp)){val lo=c.minOf{it.low};val hi=c.maxOf{it.high};val range=(hi-lo).coerceAtLeast(0.0001);val y: (Double)->Float = { p -> size.height*(1-((p-lo)/range).toFloat()) };val step=size.width/c.size; c.forEachIndexed{i,b->val x=step*(i+0.5f);val color=if(b.close>=b.open)Color(0xFF49D9A0)else Color(0xFFF66C78);drawLine(color,Offset(x,y(b.high)),Offset(x,y(b.low)),1f);drawLine(color,Offset(x,y(b.open)),Offset(x,y(b.close)),(step*0.65f).coerceAtLeast(1f))}}}
+@Composable fun ChartView(all:List<Candle>,fast:Int=9,slow:Int=21,type:Average=Average.EMA){
+ if(all.isEmpty())return
+ var count by remember{mutableIntStateOf(80)};var offset by remember(all.size){mutableIntStateOf(0)}
+ val end=(all.size-offset).coerceAtLeast(1);val begin=(end-count).coerceAtLeast(0)
+ val c=all.subList(begin,end)
+ val lines=remember(all,begin,end,fast,slow,type){listOf(fast,slow).map{n->(begin until end).map{i->Engine.average(all.subList(0,i+1),n,type)}}}
+ Row{TextButton(onClick={count=(count-20).coerceAtLeast(20)}){Text("Zoom +")};TextButton(onClick={count=(count+20).coerceAtMost(200)}){Text("Zoom −")};TextButton(onClick={offset=0}){Text("Latest")}}
+ Text("Fast $fast (cyan) • Slow $slow (amber)")
+ Canvas(Modifier.fillMaxWidth().height(260.dp).pointerInput(all.size,count){detectHorizontalDragGestures{change,amount->change.consume();val delta=(amount/5).toInt();offset=(offset+delta).coerceIn(0,(all.size-1).coerceAtLeast(0))}}){
+ val values=lines.flatten().filterNotNull();val lo=minOf(c.minOf{it.low},values.minOrNull()?:Double.MAX_VALUE);val hi=maxOf(c.maxOf{it.high},values.maxOrNull()?:-Double.MAX_VALUE);val range=(hi-lo).coerceAtLeast(0.0001);val y:(Double)->Float={p->size.height*(1-((p-lo)/range).toFloat())};val step=size.width/c.size
+ c.forEachIndexed{i,b->val x=step*(i+0.5f);val color=if(b.close>=b.open)Color(0xFF49D9A0)else Color(0xFFF66C78);drawLine(color,Offset(x,y(b.high)),Offset(x,y(b.low)),1f);drawLine(color,Offset(x,y(b.open)),Offset(x,y(b.close)),(step*.65f).coerceAtLeast(1f))}
+ lines.forEachIndexed{j,line->for(i in 1 until line.size){val p=line[i-1];val q=line[i];if(p!=null&&q!=null)drawLine(if(j==0)Color.Cyan else Color(0xFFFFC56D),Offset(step*(i-.5f),y(p)),Offset(step*(i+.5f),y(q)),2f)}}
+ for(i in 1 until c.size){val a=lines[0][i-1];val b=lines[1][i-1];val x=lines[0][i];val z=lines[1][i];if(a!=null&&b!=null&&x!=null&&z!=null){if(a<=b&&x>z)drawCircle(Color.Green,4f,Offset(step*(i+.5f),y(c[i].low)));else if(a>=b&&x<z)drawCircle(Color.Red,4f,Offset(step*(i+.5f),y(c[i].high)))}}
+ }
+ Text("Green/red dots: candle-series crossovers; final live candle is provisional.")
+}
